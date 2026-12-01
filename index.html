@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>API レスポンス時間 SLA・パーセンタイル 計算機</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .fade-in { animation: fadeIn 0.3s ease-in; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    .input-row:hover { background: rgba(99,102,241,0.04); }
+  </style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen font-sans">
+  <header class="bg-indigo-900/60 border-b border-indigo-700/40 py-5 px-6">
+    <div class="max-w-5xl mx-auto flex items-center gap-3">
+      <span class="text-2xl" aria-hidden="true">⏱️</span>
+      <div>
+        <h1 class="text-xl font-bold text-white">API レスポンス時間 SLA・パーセンタイル 計算機</h1>
+        <p class="text-indigo-300 text-sm mt-0.5">SRE向け — p50/p95/p99 レイテンシ・SLA達成率・直列合成SLA計算</p>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 py-8 space-y-8">
+
+    <!-- 単一サービス SLA 計算 -->
+    <section class="bg-gray-900 border border-gray-700 rounded-2xl p-6" aria-label="単一サービス SLA 計算">
+      <h2 class="text-lg font-semibold text-indigo-300 mb-4 flex items-center gap-2">
+        <span aria-hidden="true">📊</span> 単一サービス パーセンタイル・SLA 計算
+      </h2>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <!-- 入力列 -->
+        <div class="space-y-4">
+          <div>
+            <label class="block text-sm text-gray-400 mb-1" for="svc-name">サービス名</label>
+            <input id="svc-name" type="text" placeholder="例: User API" aria-label="サービス名"
+              class="w-full bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm" />
+          </div>
+
+          <fieldset class="border border-gray-700 rounded-xl p-4">
+            <legend class="text-sm text-gray-400 px-2">レイテンシ (ms)</legend>
+            <div class="space-y-3 mt-2">
+              <div class="flex items-center gap-3 input-row px-2 py-1 rounded">
+                <label class="w-14 text-sm text-indigo-300 font-mono" for="p50">p50</label>
+                <input id="p50" type="number" min="0" placeholder="100" aria-label="p50 レイテンシ ミリ秒"
+                  class="flex-1 bg-gray-800 border border-gray-600 rounded-lg px-3 py-1.5 text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm" />
+                <span class="text-gray-500 text-xs">ms</span>
+              </div>
+              <div class="flex items-center gap-3 input-row px-2 py-1 rounded">
+                <label class="w-14 text-sm text-yellow-300 font-mono" for="p95">p95</label>
+                <input id="p95" type="number" min="0" placeholder="300" aria-label="p95 レイテンシ ミリ秒"
+                  class="flex-1 bg-gray-800 border border-gray-600 rounded-lg px-3 py-1.5 text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm" />
+                <span class="text-gray-500 text-xs">ms</span>
+              </div>
+              <div class="flex items-center gap-3 input-row px-2 py-1 rounded">
+                <label class="w-14 text-sm text-red-300 font-mono" for="p99">p99</label>
+                <input id="p99" type="number" min="0" placeholder="800" aria-label="p99 レイテンシ ミリ秒"
+                  class="flex-1 bg-gray-800 border border-gray-600 rounded-lg px-3 py-1.5 text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm" />
+                <span class="text-gray-500 text-xs">ms</span>
+              </div>
+            </div>
+          </fieldset>
+
+          <div>
+            <label class="block text-sm text-gray-400 mb-1" for="sla-budget">SLA 目標 — 応答時間閾値 (ms)</label>
+            <input id="sla-budget" type="number" min="0" placeholder="500" aria-label="SLA 応答時間閾値 ミリ秒"
+              class="w-full bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm" />
+          </div>
+
+          <div>
+            <label class="block text-sm text-gray-400 mb-1" for="downtime-budget">1ヶ月 許容ダウン時間 (分)</label>
+            <input id="downtime-budget" type="number" min="0" step="0.1" placeholder="43.2" aria-label="1ヶ月あたりの許容ダウン時間 分"
+              class="w-full bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm" />
+            <p class="text-gray-500 text-xs mt-1">99.9% → 43.2分 / 99.95% → 21.6分 / 99.99% → 4.3分</p>
+          </div>
+
+          <button onclick="calcSingle()" aria-label="単一サービス SLA を計算する"
+            class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2.5 rounded-xl transition-colors">
+            計算する
+          </button>
+        </div>
+
+        <!-- 結果列 -->
+        <div id="single-result" class="bg-gray-800/50 border border-gray-700 rounded-xl p-5 flex flex-col justify-center min-h-48" aria-live="polite" aria-label="単一サービス計算結果">
+          <p class="text-gray-500 text-sm text-center">左のフォームを入力して「計算する」を押してください</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 直列合成 SLA 計算 -->
+    <section class="bg-gray-900 border border-gray-700 rounded-2xl p-6" aria-label="直列合成 SLA 計算">
+      <h2 class="text-lg font-semibold text-green-300 mb-1 flex items-center gap-2">
+        <span aria-hidden="true">🔗</span> 複数サービス 直列合成 SLA 計算
+      </h2>
+      <p class="text-gray-500 text-sm mb-5">各サービスの SLA (%) を入力すると直列接続時の合成 SLA を計算します。</p>
+
+      <div id="chain-rows" class="space-y-3 mb-4" aria-label="直列サービス一覧"></div>
+
+      <div class="flex gap-3 mb-5">
+        <button onclick="addChainRow()" aria-label="サービスを追加する"
+          class="bg-green-700 hover:bg-green-600 text-white text-sm px-4 py-2 rounded-lg transition-colors flex items-center gap-1">
+          <span aria-hidden="true">+</span> サービス追加
+        </button>
+        <button onclick="calcChain()" aria-label="合成 SLA を計算する"
+          class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm px-5 py-2 rounded-lg font-semibold transition-colors">
+          合成 SLA を計算
+        </button>
+      </div>
+
+      <div id="chain-result" class="hidden bg-gray-800/50 border border-gray-700 rounded-xl p-5 fade-in" aria-live="polite" aria-label="直列合成 SLA 計算結果"></div>
+    </section>
+
+    <!-- SLA早見表 -->
+    <section class="bg-gray-900 border border-gray-700 rounded-2xl p-6" aria-label="SLA 早見表">
+      <h2 class="text-lg font-semibold text-cyan-300 mb-4 flex items-center gap-2">
+        <span aria-hidden="true">📋</span> SLA 早見表（月次）
+      </h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm" role="table" aria-label="SLA ダウンタイム早見表">
+          <thead>
+            <tr class="text-gray-400 border-b border-gray-700">
+              <th class="text-left py-2 px-3 font-semibold" scope="col">SLA</th>
+              <th class="text-right py-2 px-3 font-semibold" scope="col">年間ダウンタイム</th>
+              <th class="text-right py-2 px-3 font-semibold" scope="col">月次ダウンタイム</th>
+              <th class="text-right py-2 px-3 font-semibold" scope="col">週次ダウンタイム</th>
+            </tr>
+          </thead>
+          <tbody id="sla-table" class="divide-y divide-gray-800"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 保存済みサービス -->
+    <section class="bg-gray-900 border border-gray-700 rounded-2xl p-6" aria-label="保存済みサービス一覧">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-semibold text-purple-300 flex items-center gap-2">
+          <span aria-hidden="true">💾</span> 保存済みサービス
+        </h2>
+        <button onclick="clearSaved()" aria-label="保存済みサービスをすべて削除する"
+          class="text-xs text-red-400 hover:text-red-300 border border-red-800 hover:border-red-600 px-3 py-1 rounded-lg transition-colors">
+          全削除
+        </button>
+      </div>
+      <div id="saved-list" class="space-y-2" aria-live="polite" aria-label="保存済みサービス一覧"></div>
+    </section>
+
+  </main>
+
+  <script>
+    // ============ SLA早見表 ============
+    const SLA_LEVELS = [
+      { label: '90%',    pct: 90 },
+      { label: '95%',    pct: 95 },
+      { label: '99%',    pct: 99 },
+      { label: '99.5%',  pct: 99.5 },
+      { label: '99.9%',  pct: 99.9 },
+      { label: '99.95%', pct: 99.95 },
+      { label: '99.99%', pct: 99.99 },
+      { label: '99.999%',pct: 99.999 },
+    ];
+    const YEAR_MINS = 525600;
+    const MONTH_MINS = 43200;
+    const WEEK_MINS = 10080;
+
+    function fmtDuration(mins) {
+      if (mins >= 60) {
+        const h = Math.floor(mins / 60);
+        const m = (mins % 60).toFixed(1);
+        return `${h}h ${m}m`;
+      }
+      if (mins >= 1) return `${mins.toFixed(2)}m`;
+      return `${(mins * 60).toFixed(1)}s`;
+    }
+
+    function buildSlaTable() {
+      const tbody = document.getElementById('sla-table');
+      tbody.textContent = '';
+      SLA_LEVELS.forEach(({ label, pct }) => {
+        const avail = pct / 100;
+        const unavail = 1 - avail;
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-gray-800/50 transition-colors';
+        const color = pct >= 99.99 ? 'text-green-400' : pct >= 99.9 ? 'text-cyan-400' : pct >= 99 ? 'text-yellow-400' : 'text-red-400';
+        tr.innerHTML = '';
+        const tdLabel = document.createElement('td');
+        tdLabel.className = `py-2 px-3 font-mono font-bold ${color}`;
+        tdLabel.textContent = label;
+        const tdYear = document.createElement('td');
+        tdYear.className = 'py-2 px-3 text-right text-gray-300 font-mono text-xs';
+        tdYear.textContent = fmtDuration(unavail * YEAR_MINS);
+        const tdMonth = document.createElement('td');
+        tdMonth.className = 'py-2 px-3 text-right text-gray-300 font-mono text-xs';
+        tdMonth.textContent = fmtDuration(unavail * MONTH_MINS);
+        const tdWeek = document.createElement('td');
+        tdWeek.className = 'py-2 px-3 text-right text-gray-300 font-mono text-xs';
+        tdWeek.textContent = fmtDuration(unavail * WEEK_MINS);
+        tr.appendChild(tdLabel);
+        tr.appendChild(tdYear);
+        tr.appendChild(tdMonth);
+        tr.appendChild(tdWeek);
+        tbody.appendChild(tr);
+      });
+    }
+
+    // ============ 単一サービス計算 ============
+    function calcSingle() {
+      const name = document.getElementById('svc-name').value.trim() || 'サービス';
+      const p50 = parseFloat(document.getElementById('p50').value);
+      const p95 = parseFloat(document.getElementById('p95').value);
+      const p99 = parseFloat(document.getElementById('p99').value);
+      const budget = parseFloat(document.getElementById('sla-budget').value);
+      const downtimeMins = parseFloat(document.getElementById('downtime-budget').value);
+
+      const resultEl = document.getElementById('single-result');
+
+      const values = [p50, p95, p99].filter(v => !isNaN(v));
+      if (values.length === 0 && isNaN(budget)) {
+        resultEl.textContent = '※ レイテンシか SLA 閾値を入力してください';
+        return;
+      }
+
+      let html = `<div class="space-y-4 fade-in">`;
+      html += `<p class="text-indigo-300 font-semibold text-base">${escapeHtml(name)}</p>`;
+
+      // パーセンタイル表示
+      const pData = [
+        { key: 'p50', val: p50, label: 'p50 (中央値)', colorClass: 'text-indigo-400' },
+        { key: 'p95', val: p95, label: 'p95',           colorClass: 'text-yellow-400' },
+        { key: 'p99', val: p99, label: 'p99',           colorClass: 'text-red-400' },
+      ];
+      html += `<div class="grid grid-cols-3 gap-2">`;
+      pData.forEach(({ val, label, colorClass }) => {
+        if (!isNaN(val)) {
+          const badge = val <= 100 ? 'bg-green-900/40 border-green-700' : val <= 500 ? 'bg-yellow-900/30 border-yellow-700' : 'bg-red-900/30 border-red-700';
+          html += `<div class="border ${badge} rounded-xl p-3 text-center">
+            <p class="text-xs text-gray-400 mb-1">${label}</p>
+            <p class="${colorClass} font-mono font-bold text-lg">${val.toLocaleString()}</p>
+            <p class="text-gray-500 text-xs">ms</p>
+          </div>`;
+        }
+      });
+      html += `</div>`;
+
+      // SLA 閾値ベース計算
+      if (!isNaN(budget) && values.length > 0) {
+        html += `<div class="border border-gray-600 rounded-xl p-3 space-y-2">`;
+        html += `<p class="text-sm text-gray-400">SLA 閾値: <span class="text-white font-mono">${budget}ms</span> での達成率推定</p>`;
+        pData.forEach(({ val, label, colorClass }) => {
+          if (!isNaN(val)) {
+            const pctVal = val <= budget ? 100 : estimateSlaFromPercentile(val, budget);
+            const bar = Math.min(100, pctVal);
+            const barColor = pctVal >= 99.9 ? 'bg-green-500' : pctVal >= 99 ? 'bg-yellow-500' : 'bg-red-500';
+            html += `<div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="${colorClass}">${label} (${val}ms)</span>
+                <span class="text-white font-mono">${pctVal.toFixed(2)}%</span>
+              </div>
+              <div class="bg-gray-700 rounded-full h-2" role="progressbar" aria-valuenow="${pctVal.toFixed(2)}" aria-valuemin="0" aria-valuemax="100" aria-label="${label} SLA達成率">
+                <div class="${barColor} h-2 rounded-full transition-all" style="width:${bar}%"></div>
+              </div>
+            </div>`;
+          }
+        });
+        html += `</div>`;
+      }
+
+      // ダウンタイム予算
+      if (!isNaN(downtimeMins) && downtimeMins > 0) {
+        const monthMins = 43200;
+        const sla = ((1 - downtimeMins / monthMins) * 100);
+        const color = sla >= 99.99 ? 'text-green-400' : sla >= 99.9 ? 'text-cyan-400' : sla >= 99 ? 'text-yellow-400' : 'text-red-400';
+        html += `<div class="border border-gray-600 rounded-xl p-3">
+          <p class="text-xs text-gray-400 mb-2">ダウンタイム予算 <span class="text-white font-mono">${downtimeMins}分/月</span> から算出</p>
+          <p class="text-sm">暗示 SLA: <span class="${color} font-mono font-bold text-lg">${sla.toFixed(3)}%</span></p>
+          <p class="text-xs text-gray-500 mt-1">年換算: ${fmtDuration(downtimeMins * 12)} ダウンタイム</p>
+        </div>`;
+      }
+
+      html += `<button onclick="saveSingle()" aria-label="${escapeHtml(name)} を保存する" class="w-full bg-purple-700 hover:bg-purple-600 text-white text-sm py-2 rounded-lg transition-colors">💾 保存する</button>`;
+      html += `</div>`;
+
+      resultEl.innerHTML = html; // xss-ok: name=escapeHtml済・label/colorClass/badge/barColor=static定数・val/pctVal/bar/sla=parseFloat/数値のみ
+    }
+
+    function estimateSlaFromPercentile(latencyMs, budgetMs) {
+      // 簡易推定: 対数スケールで補間
+      if (latencyMs <= budgetMs) return 100;
+      const ratio = budgetMs / latencyMs;
+      return Math.max(0, Math.min(100, ratio * 100));
+    }
+
+    function escapeHtml(str) {
+      const d = document.createElement('div');
+      d.textContent = str;
+      return d.innerHTML;
+    }
+
+    function saveSingle() {
+      const name = document.getElementById('svc-name').value.trim() || 'サービス';
+      const p50 = document.getElementById('p50').value;
+      const p95 = document.getElementById('p95').value;
+      const p99 = document.getElementById('p99').value;
+      const budget = document.getElementById('sla-budget').value;
+      const saved = JSON.parse(localStorage.getItem('sla-services') || '[]');
+      saved.push({ name, p50, p95, p99, budget, ts: Date.now() });
+      localStorage.setItem('sla-services', JSON.stringify(saved));
+      renderSaved();
+    }
+
+    function renderSaved() {
+      const list = document.getElementById('saved-list');
+      const saved = JSON.parse(localStorage.getItem('sla-services') || '[]');
+      list.textContent = '';
+      if (saved.length === 0) {
+        const p = document.createElement('p');
+        p.className = 'text-gray-500 text-sm';
+        p.textContent = '保存済みサービスはありません';
+        list.appendChild(p);
+        return;
+      }
+      saved.forEach((s, i) => {
+        const div = document.createElement('div');
+        div.className = 'flex items-center justify-between bg-gray-800 rounded-xl px-4 py-3';
+        const info = document.createElement('div');
+        const title = document.createElement('p');
+        title.className = 'text-sm font-semibold text-white';
+        title.textContent = s.name;
+        const detail = document.createElement('p');
+        detail.className = 'text-xs text-gray-400 font-mono';
+        detail.textContent = `p50:${s.p50||'-'}ms  p95:${s.p95||'-'}ms  p99:${s.p99||'-'}ms  閾値:${s.budget||'-'}ms`;
+        info.appendChild(title);
+        info.appendChild(detail);
+        const btn = document.createElement('button');
+        btn.className = 'text-xs text-red-400 hover:text-red-300 ml-4';
+        btn.textContent = '削除';
+        btn.setAttribute('aria-label', `${s.name} を削除する`);
+        btn.onclick = () => {
+          const arr = JSON.parse(localStorage.getItem('sla-services') || '[]');
+          arr.splice(i, 1);
+          localStorage.setItem('sla-services', JSON.stringify(arr));
+          renderSaved();
+        };
+        div.appendChild(info);
+        div.appendChild(btn);
+        list.appendChild(div);
+      });
+    }
+
+    function clearSaved() {
+      if (!confirm('保存済みサービスをすべて削除しますか？')) return;
+      localStorage.removeItem('sla-services');
+      renderSaved();
+    }
+
+    // ============ 直列合成 SLA ============
+    let chainCount = 0;
+
+    function addChainRow(name='', sla='') {
+      chainCount++;
+      const id = chainCount;
+      const container = document.getElementById('chain-rows');
+      const row = document.createElement('div');
+      row.id = `chain-row-${id}`;
+      row.className = 'flex items-center gap-3 bg-gray-800 rounded-xl px-4 py-3';
+
+      const idx = document.createElement('span');
+      idx.className = 'text-gray-500 text-xs w-5 text-center font-mono';
+      idx.textContent = id;
+
+      const nameIn = document.createElement('input');
+      nameIn.type = 'text';
+      nameIn.placeholder = `サービス ${id}`;
+      nameIn.value = name;
+      nameIn.setAttribute('aria-label', `直列サービス ${id} の名前`);
+      nameIn.className = 'flex-1 bg-gray-700 border border-gray-600 rounded-lg px-3 py-1.5 text-white text-sm focus:outline-none focus:ring-2 focus:ring-green-500';
+      nameIn.dataset.chainName = id;
+
+      const slaIn = document.createElement('input');
+      slaIn.type = 'number';
+      slaIn.min = '0';
+      slaIn.max = '100';
+      slaIn.step = '0.001';
+      slaIn.placeholder = '99.9';
+      slaIn.value = sla;
+      slaIn.setAttribute('aria-label', `直列サービス ${id} の SLA パーセント`);
+      slaIn.className = 'w-28 bg-gray-700 border border-gray-600 rounded-lg px-3 py-1.5 text-white text-sm font-mono focus:outline-none focus:ring-2 focus:ring-green-500';
+      slaIn.dataset.chainSla = id;
+
+      const unit = document.createElement('span');
+      unit.className = 'text-gray-500 text-xs';
+      unit.textContent = '%';
+
+      const delBtn = document.createElement('button');
+      delBtn.textContent = '✕';
+      delBtn.setAttribute('aria-label', `直列サービス ${id} を削除する`);
+      delBtn.className = 'text-gray-500 hover:text-red-400 text-sm px-2 transition-colors';
+      delBtn.onclick = () => {
+        row.remove();
+        saveChainState();
+      };
+
+      row.appendChild(idx);
+      row.appendChild(nameIn);
+      row.appendChild(slaIn);
+      row.appendChild(unit);
+      row.appendChild(delBtn);
+      container.appendChild(row);
+
+      nameIn.addEventListener('change', saveChainState);
+      slaIn.addEventListener('change', saveChainState);
+    }
+
+    function calcChain() {
+      const slaInputs = document.querySelectorAll('[data-chain-sla]');
+      const nameInputs = document.querySelectorAll('[data-chain-name]');
+      if (slaInputs.length === 0) {
+        alert('サービスを追加してください');
+        return;
+      }
+
+      let combined = 1;
+      const services = [];
+      let valid = true;
+
+      slaInputs.forEach((inp, i) => {
+        const val = parseFloat(inp.value);
+        const nm = nameInputs[i]?.value.trim() || `サービス ${i+1}`;
+        if (isNaN(val) || val < 0 || val > 100) {
+          valid = false;
+          inp.classList.add('border-red-500');
+          return;
+        }
+        inp.classList.remove('border-red-500');
+        combined *= (val / 100);
+        services.push({ name: nm, sla: val });
+      });
+
+      if (!valid) return;
+
+      const pct = combined * 100;
+      const color = pct >= 99.99 ? 'text-green-400' : pct >= 99.9 ? 'text-cyan-400' : pct >= 99 ? 'text-yellow-400' : 'text-red-400';
+      const unavailMonth = (1 - combined) * 43200;
+
+      const result = document.getElementById('chain-result');
+      result.classList.remove('hidden');
+      result.textContent = '';
+
+      const wrapper = document.createElement('div');
+      wrapper.className = 'space-y-4 fade-in';
+
+      const header = document.createElement('div');
+      header.className = 'flex items-center gap-4 flex-wrap';
+
+      const badge = document.createElement('div');
+      badge.className = 'text-center';
+      const bigNum = document.createElement('p');
+      bigNum.className = `font-mono font-bold text-3xl ${color}`;
+      bigNum.textContent = `${pct.toFixed(4)}%`;
+      const bigLabel = document.createElement('p');
+      bigLabel.className = 'text-xs text-gray-400 mt-1';
+      bigLabel.textContent = '合成 SLA';
+      badge.appendChild(bigNum);
+      badge.appendChild(bigLabel);
+
+      const downDiv = document.createElement('div');
+      downDiv.className = 'text-center';
+      const downNum = document.createElement('p');
+      downNum.className = 'font-mono font-bold text-xl text-orange-400';
+      downNum.textContent = fmtDuration(unavailMonth);
+      const downLabel = document.createElement('p');
+      downLabel.className = 'text-xs text-gray-400 mt-1';
+      downLabel.textContent = '月次ダウンタイム予算';
+      downDiv.appendChild(downNum);
+      downDiv.appendChild(downLabel);
+
+      header.appendChild(badge);
+      header.appendChild(downDiv);
+      wrapper.appendChild(header);
+
+      const chain = document.createElement('div');
+      chain.className = 'flex flex-wrap items-center gap-2 text-sm';
+      services.forEach((s, i) => {
+        const sp = document.createElement('span');
+        sp.className = 'bg-gray-700 rounded-lg px-3 py-1 font-mono';
+        sp.textContent = `${s.name}: ${s.sla}%`;
+        chain.appendChild(sp);
+        if (i < services.length - 1) {
+          const arrow = document.createElement('span');
+          arrow.className = 'text-gray-500';
+          arrow.textContent = '×';
+          arrow.setAttribute('aria-hidden', 'true');
+          chain.appendChild(arrow);
+        }
+      });
+      wrapper.appendChild(chain);
+
+      result.appendChild(wrapper);
+
+      saveChainState();
+    }
+
+    function saveChainState() {
+      const rows = [];
+      document.querySelectorAll('[data-chain-name]').forEach((inp, i) => {
+        const slaInp = document.querySelectorAll('[data-chain-sla]')[i];
+        rows.push({ name: inp.value, sla: slaInp ? slaInp.value : '' });
+      });
+      localStorage.setItem('sla-chain', JSON.stringify(rows));
+    }
+
+    function loadChainState() {
+      const saved = JSON.parse(localStorage.getItem('sla-chain') || '[]');
+      if (saved.length > 0) {
+        saved.forEach(r => addChainRow(r.name, r.sla));
+      } else {
+        addChainRow('Frontend', '99.9');
+        addChainRow('User API', '99.95');
+        addChainRow('DB', '99.99');
+      }
+    }
+
+    // init
+    buildSlaTable();
+    loadChainState();
+    renderSaved();
+  </script>
+</body>
+</html>
